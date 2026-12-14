@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using CustomIconDashboarderPlugin;
+using KeePass.UI;
 using KeePassLib;
 using KeePassLib.Security;
 
@@ -17,6 +18,69 @@ internal static partial class Program
 {
     private static void RunEnhancedTests(string[] args)
     {
+        Run("KeePass lock closes dashboard and pending repair without changing entries", () => Fixture((form, host, db, context) =>
+        {
+            var entry = AddEntry(db);
+            var original = entry.CustomIconUuid = new PwUuid(true);
+            Assert(GlobalWindowManager.WindowCount == 0);
+            var handle = form.Handle;
+            Call(form, "RegisterWindow");
+            Call(form, "RegisterWindow");
+            Assert(GlobalWindowManager.WindowCount == 1 && GlobalWindowManager.CanCloseAllWindows);
+            var messageType = typeof(DashboarderForm).GetNestedType("DashboardMessage", BindingFlags.NonPublic);
+            using (var message = (Form)Activator.CreateInstance(messageType, true))
+            {
+                handle = message.Handle;
+                typeof(Form).GetMethod("OnLoad", Private).Invoke(message, new object[] { EventArgs.Empty });
+                Assert(GlobalWindowManager.WindowCount == 2 && GlobalWindowManager.CanCloseAllWindows);
+                GlobalWindowManager.CloseAllWindows();
+                Assert(message.DialogResult == DialogResult.Cancel && GlobalWindowManager.WindowCount == 0);
+                Assert(!(bool)Call(form, "IsCurrentDatabase") && (bool)Get(form, "m_resourcesReleased"));
+                Assert(entry.CustomIconUuid.Equals(original) && !db.Modified);
+            }
+        }));
+        Run("disposing a registered dashboard without closing unregisters it", () => Fixture((form, host, db, context) =>
+        {
+            Call(form, "RegisterWindow");
+            form.Dispose();
+            Assert(GlobalWindowManager.WindowCount == 0);
+        }));
+        Run("KeePass lock closes a loaded dashboard with an active batch", () => Fixture((form, host, db, context) =>
+        {
+            var handle = form.Handle;
+            Call(form, "OnFormLoad", form, EventArgs.Empty);
+            Call(form, "ResetThreadManagement", 1);
+            Assert(GlobalWindowManager.WindowCount == 1 && GlobalWindowManager.CanCloseAllWindows);
+            GlobalWindowManager.CloseAllWindows();
+            Assert((bool)Get(form, "m_batchCancelled") && (bool)Get(form, "m_resourcesReleased"));
+            Assert(GlobalWindowManager.WindowCount == 0 && !db.Modified);
+        }));
+        Run("only unchanged missing icon references can be repaired", () => Fixture((form, host, db, context) =>
+        {
+            var first = AddEntry(db); var second = AddEntry(db); var third = AddEntry(db);
+            var missing = new Dictionary<PwEntry, PwUuid>();
+            foreach (var entry in new[] { first, second, third })
+                missing[entry] = entry.CustomIconUuid = new PwUuid(true);
+            var replacement = second.CustomIconUuid = new PwUuid(true);
+            db.CustomIcons.Add(new PwCustomIcon(third.CustomIconUuid, new byte[] { 1 }));
+            var pending = (IEnumerable<PwEntry>)Call(form, "StillMissingIcons", missing);
+            Assert((int)Call(form, "ApplyEntryIcons", pending, PwIcon.Key, PwUuid.Zero) == 1);
+            Assert(first.CustomIconUuid.Equals(PwUuid.Zero) && first.IconId == PwIcon.Key && db.Modified);
+            Assert(second.CustomIconUuid.Equals(replacement) && third.CustomIconUuid.Equals(missing[third]));
+        }));
+        Run("lock during a repair callback leaves remaining icons unchanged", () => Fixture((form, host, db, context) =>
+        {
+            var first = AddEntry(db); var second = AddEntry(db);
+            var missing = new Dictionary<PwEntry, PwUuid>();
+            foreach (var entry in new[] { first, second })
+                missing[entry] = entry.CustomIconUuid = new PwUuid(true);
+            var pending = (IEnumerable<PwEntry>)Call(form, "StillMissingIcons", missing);
+            EventHandler<ObjectTouchedEventArgs> touched = (s, e) => db.Close();
+            PwEntry.EntryTouched += touched;
+            try { Assert((int)Call(form, "ApplyEntryIcons", pending, PwIcon.Key, PwUuid.Zero) == 1); }
+            finally { PwEntry.EntryTouched -= touched; }
+            Assert(first.CustomIconUuid.Equals(PwUuid.Zero) != second.CustomIconUuid.Equals(PwUuid.Zero));
+        }));
         Run("columns retain readable headers after narrowing", () => Fixture((form, host, db, context) =>
         {
             SeedDashboard(form, db);

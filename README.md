@@ -8,7 +8,7 @@ lang: en-GB
 
 This maintenance fork adds a readable, resizable dashboard with measured columns, theme-aware headers and compact previews. It also fixes multi-entry icon assignment, download cancellation, resource ownership and unsafe or excessive favicon responses. See [REVIEW.md](./REVIEW.md) for verification and limitations, and [HOWTO_COMPILE.md](./HOWTO_COMPILE.md) for the local build procedure.
 
-Version **1.4.1** is distributed as `CustomIconDashboarderPlugin.dll` from this fork's [releases](https://github.com/cantwalkwontrun/KeePass-Custom-Icon-Dashboarder/releases). KeePass update notifications remain intentionally disabled; check the fork releases manually. No PLGX is supplied.
+Version **1.5.0** is distributed as `CustomIconDashboarderPlugin.dll` from this fork's [releases](https://github.com/cantwalkwontrun/KeePass-Custom-Icon-Dashboarder/releases). KeePass update notifications remain intentionally disabled; check the fork releases manually. No PLGX is supplied.
 
 ## Original project
 
@@ -57,6 +57,12 @@ Custom icon Dashboard (downloading in progress)
 
 
 ## Changelog
+
+### Version 1.5.0 (maintenance fork)
+
+- KeePass can close the dashboard and its repair prompt when locking. Pending downloads are discarded on close.
+- The dashboard, repair prompts and progress windows follow the active KeePass theme, including Fluent Theme.
+- Repair checks that each selected entry still refers to the same missing icon before resetting it to the key icon. Cancel leaves the entries unchanged.
 
 ### Version 1.4.1 (maintenance fork)
 - Readable columns, monitor-bounded window sizing, theme-aware headers and responsive action controls.

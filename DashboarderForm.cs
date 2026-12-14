@@ -37,8 +37,12 @@ namespace CustomIconDashboarderPlugin
     /// <summary>
     /// Description of CustomIconListing.
     /// </summary>
-    public partial class DashboarderForm : Form
+    public partial class DashboarderForm : Form, IGwmWindow
     {
+        // Applied changes already belong to the database. Unfinished downloads
+        // can be discarded just as they are when the user closes the dashboard.
+        public bool CanCloseWithoutDataLoss { get { return true; } }
+
         private IPluginHost m_PluginHost;
         private IconStatsHandler m_iconCounter;
         private Dictionary<int, PwCustomIcon> m_iconIndexer;
@@ -93,13 +97,90 @@ namespace CustomIconDashboarderPlugin
 
         }
 
+        private bool m_windowRegistered;
+
+        private void RegisterWindow()
+        {
+            if (m_windowRegistered) return;
+            m_windowRegistered = true;
+            GlobalWindowManager.AddWindow(this, this);
+        }
+
+        private void UnregisterWindow()
+        {
+            if (!m_windowRegistered) return;
+            m_windowRegistered = false;
+            GlobalWindowManager.RemoveWindow(this);
+        }
+
+        private sealed class DashboardMessage : Form, IGwmWindow
+        {
+            private bool registered;
+            public bool CanCloseWithoutDataLoss { get { return true; } }
+
+            protected override void OnLoad(EventArgs e)
+            {
+                if (!registered)
+                {
+                    registered = true;
+                    GlobalWindowManager.AddWindow(this, this);
+                }
+                base.OnLoad(e);
+            }
+
+            private void Unregister()
+            {
+                if (!registered) return;
+                registered = false;
+                GlobalWindowManager.RemoveWindow(this);
+            }
+
+            protected override void OnFormClosed(FormClosedEventArgs e)
+            {
+                Unregister();
+                base.OnFormClosed(e);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) Unregister();
+                base.Dispose(disposing);
+            }
+        }
+
+        private DialogResult ShowDashboardMessage(string message, bool repair)
+        {
+            if (!IsCurrentDatabase()) return DialogResult.Cancel;
+            using (var dialog = new DashboardMessage { Text = repair ? "Repair missing custom icons" : "Custom Icon Dashboard",
+                StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, MinimizeBox = false,
+                Font = Font, Icon = Icon, Padding = new Padding(D(14)), MinimumSize = new Size(D(320), D(170)) })
+            {
+                var body = new TextBox { Multiline = true, ReadOnly = true, Text = message, Dock = DockStyle.Fill,
+                    ScrollBars = ScrollBars.Vertical, AccessibleName = dialog.Text };
+                var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Bottom,
+                    FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, D(10), 0, 0) };
+                var cancel = new Button { AutoSize = true, Text = repair ? "Cancel" : "Close", DialogResult = DialogResult.Cancel };
+                buttons.Controls.Add(cancel);
+                if (repair) buttons.Controls.Add(new Button { AutoSize = true, Text = "Repair icons", DialogResult = DialogResult.Yes });
+                dialog.Controls.Add(body);
+                dialog.Controls.Add(buttons);
+                dialog.CancelButton = cancel;
+                dialog.ActiveControl = cancel;
+                dialog.ClientSize = new Size(D(490), D(repair ? 300 : 160));
+                return dialog.ShowDialog(this);
+            }
+        }
+
         private void OnFormLoad(object sender, EventArgs e)
         {
             Debug.Assert(m_PluginHost != null); if(m_PluginHost == null) throw new InvalidOperationException();
 
-            GlobalWindowManager.AddWindow(this);
+            // Use the active KeePass theme before the dashboard is displayed.
+            RegisterWindow();
+            if (!IsCurrentDatabase()) return;
             BestIconFinder.InitClass();
             InitEx();
+            if (!IsCurrentDatabase()) return;
             cbo_iconActionSelector.SelectedIndex = 0;
             cbo_entryActionSelector.SelectedIndex = 0;
             m_stdIcons = CompatibilityManager.GetHighDefinitionStandardIcons(m_PluginHost, 128, 128);
@@ -114,6 +195,7 @@ namespace CustomIconDashboarderPlugin
             BuildEntriesListViews();
             BuildUsageListViews();
             ResetDashboard();
+            if (!IsCurrentDatabase()) return;
 
             LoadSizeAndPosition();
             RemoveDebugTabAccordingToGlobalDebugLevel();
@@ -136,13 +218,15 @@ namespace CustomIconDashboarderPlugin
             }
             if (!resetInProgress)
             {
-                m_iconCounter = new IconStatsHandler();
-                m_iconCounter.Initialize(m_PluginHost.Database);
-                ResetThreadManagement(0);
-                ResetAllIconDashboard();
-                m_lvUsedEntries.Items.Clear();
-                m_lvUsedGroups.Items.Clear();
-                resetDashboardInProgress = false;
+                try
+                {
+                    ResetThreadManagement(0);
+                    ResetAllIconDashboard();
+                    if (!IsCurrentDatabase()) return;
+                    m_lvUsedEntries.Items.Clear();
+                    m_lvUsedGroups.Items.Clear();
+                }
+                finally { lock (lckResetDashboardInProgress) resetDashboardInProgress = false; }
             }
             
         }
@@ -211,9 +295,12 @@ namespace CustomIconDashboarderPlugin
 
         private void OnFormClosed(object sender, FormClosedEventArgs e)
         {
-            CleanUpEx();
-            RecordSizeAndPosition();
-            GlobalWindowManager.RemoveWindow(this);
+            try
+            {
+                CleanUpEx();
+                RecordSizeAndPosition();
+            }
+            finally { UnregisterWindow(); }
         }
 
         #endregion
@@ -360,11 +447,12 @@ namespace CustomIconDashboarderPlugin
         private void ResetAllIconDashboard() {
             m_lvViewIcon.Items.Clear();
             m_lvAllEntries.Items.Clear();
+            OfferMissingIconRepair();
+            if (!IsCurrentDatabase()) return;
             m_iconCounter = new IconStatsHandler();
-            m_iconCounter.Initialize( m_PluginHost.Database);
+            m_iconCounter.Initialize(m_database);
             CreateCustomIconList();
-            List<PwEntry> corruptedEntries = getAndFixCorruptedEntries();
-            CreateAllEntriesList(corruptedEntries);
+            CreateAllEntriesList();
             m_lvIconsColumnSorter.UpdateCheckAllCheckBox(false);
             m_lvAllEntriesColumnSorter.UpdateCheckAllCheckBox(false);
         }
@@ -705,7 +793,7 @@ namespace CustomIconDashboarderPlugin
 			    0,
 				firstIcon.Uuid);
 
-			if(ipf.ShowDialog() == DialogResult.OK) 
+			if(ipf.ShowDialog(this) == DialogResult.OK && IsCurrentDatabase())
 			{
 				foreach (ListViewItem lvi in m_lvViewIcon.CheckedItems) {
 					PwCustomIcon readIcon = m_iconIndexer[lvi.ImageIndex];
@@ -714,8 +802,8 @@ namespace CustomIconDashboarderPlugin
 				                         ipf.ChosenCustomIconUuid );
 				
 				}
-				ResetDashboard();
 				NotifyDatabaseModificationAndUpdateMainForm();
+				ResetDashboard();
 			}
 
 			UIUtil.DestroyForm(ipf);
@@ -742,7 +830,8 @@ namespace CustomIconDashboarderPlugin
             {
                 PwCustomIcon newIcon = UpdateCustomIconFromImage(
                     readIcon, bif.BestImage, m_PluginHost.Database);
-                if ((newIcon != null) && (!m_iconChooserIndexerFromIcon.ContainsKey(newIcon.Uuid)))
+                if (newIcon == null || !IsCurrentDatabase()) return;
+                if (!m_iconChooserIndexerFromIcon.ContainsKey(newIcon.Uuid))
                 {
                     m_iconChooserIndexerFromIcon.Add(newIcon.Uuid, new IconChooser(bif));
                     UpdateIconLviFromBestIconFinder(lvi);
@@ -775,8 +864,8 @@ namespace CustomIconDashboarderPlugin
 
                 if (vUuidsToDelete.Count > 0)
                 {
-                    ResetDashboard();
                     NotifyDatabaseModificationAndUpdateMainForm();
+                    ResetDashboard();
                 }
             }
 			
@@ -903,9 +992,7 @@ namespace CustomIconDashboarderPlugin
                 }
 		 	}
 		 	catch (Exception e) {
-		 		MessageBox.Show("Error while processing custom icon" + System.Environment.NewLine
-		 		                + e.Message+ System.Environment.NewLine
-		 		                + e.StackTrace, "Error");
+                ShowDashboardMessage("Error while processing custom icon" + Environment.NewLine + e.Message, false);
 		 		ms.Close();
 				return null;
 		 	}
@@ -929,7 +1016,7 @@ namespace CustomIconDashboarderPlugin
 					OnPickCustomIconClick();
 					break;
 				default:
-					MessageBox.Show("Pbm");
+                    ShowDashboardMessage("Select an icon action first.", false);
 					Debug.Assert(false);
 					break;
 			}
@@ -945,51 +1032,42 @@ namespace CustomIconDashboarderPlugin
 		
 		#region ListView entries actions
 		
-        private List<PwEntry> getAndFixCorruptedEntries()
+        private void OfferMissingIconRepair()
         {
-            List<PwEntry> result = new List<PwEntry> ();
-            foreach (PwEntry pe in m_PluginHost.Database.RootGroup.GetEntries(true))
+            var missing = new Dictionary<PwEntry, PwUuid>();
+            foreach (PwEntry entry in m_databaseRoot.GetEntries(true))
             {
-                if (!pe.CustomIconUuid.Equals(PwUuid.Zero))
-                {
-                    int iCustomIcon = m_PluginHost.Database.GetCustomIconIndex(pe.CustomIconUuid);
-                    if (iCustomIcon < 0)
-                    {
-                        result.Add(pe);
-                    }
-                }
+                PwUuid id = entry.CustomIconUuid;
+                if (!id.Equals(PwUuid.Zero) && m_database.GetCustomIconIndex(id) < 0)
+                    missing[entry] = id;
             }
+            if (missing.Count == 0) return;
 
-            if (result.Count > 0)
-            {
-                string msg = "It seems that custom icons of one or more entries are missing." + Environment.NewLine;
-                msg += "It can occur when entries are copied and pasted from database to an other one with old version of KeePass." + Environment.NewLine;
-                msg += result.Count + " Entries are corrupted :" + Environment.NewLine;
-                foreach (PwEntry pe in result)
-                {
-                    msg += "  *  " + pe.Strings.ReadSafe(PwDefs.TitleField) + Environment.NewLine;
-                }
-                msg += "Do you want to fix corrupted entries ?";
-                DialogResult dgResult = MessageBox.Show(msg, "Corrupted Database", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (dgResult == DialogResult.Yes)
-                {
-                    foreach (PwEntry pe in result)
-                    {
-                        pe.CustomIconUuid = PwUuid.Zero;
-                        pe.IconId = PwIcon.Key;
-                        NotifyDatabaseModificationAndUpdateMainForm();
-                    }
-                    result = new List<PwEntry>();
-                }
-            }
-            return result;
+            var msg = new System.Text.StringBuilder();
+            msg.AppendLine("These entries refer to custom icons missing from this database.");
+            msg.AppendLine("Repair icons will reset them to the default key icon.").AppendLine();
+            msg.AppendLine("Affected entries (" + missing.Count + ")");
+            foreach (PwEntry entry in missing.Keys)
+                msg.Append("  *  ").AppendLine(entry.Strings.ReadSafe(PwDefs.TitleField));
+
+            if (ShowDashboardMessage(msg.ToString(), true) != DialogResult.Yes) return;
+            if (ApplyEntryIcons(StillMissingIcons(missing), PwIcon.Key, PwUuid.Zero) > 0)
+                NotifyDatabaseModificationAndUpdateMainForm();
         }
 
-		/// <summary>
-        /// Create AllEntries LVI by ignoring list of entries (possibly corrupted)
-        /// </summary>
-        /// <param name="peToBeIgnored">List to be ignored</param>
-        private void CreateAllEntriesList(List<PwEntry> peToBeIgnored)
+        // A modal prompt and each entry's Touch callback can pump messages.
+        // Recheck the exact approved reference as each live entry is applied.
+        private IEnumerable<PwEntry> StillMissingIcons(Dictionary<PwEntry, PwUuid> missing)
+        {
+            foreach (var pair in missing)
+            {
+                if (!IsCurrentDatabase()) yield break;
+                if (pair.Key.CustomIconUuid.Equals(pair.Value) && m_database.GetCustomIconIndex(pair.Value) < 0)
+                    yield return pair.Key;
+            }
+        }
+
+        private void CreateAllEntriesList()
 		{
 			m_lvAllEntries.BeginUpdate();
 			m_lvAllEntries.SmallImageList = m_PluginHost.MainWindow == null ? null : m_PluginHost.MainWindow.ClientIcons;
@@ -997,11 +1075,6 @@ namespace CustomIconDashboarderPlugin
 			int j=0;
 			foreach(PwEntry pe in m_PluginHost.Database.RootGroup.GetEntries(true))
 			{
-                if (peToBeIgnored.Contains(pe))
-                {
-                    continue;
-                }
-
 				var lvi = new ListViewItem(pe.Strings.ReadSafe(PwDefs.TitleField));
                 bool isCorrupted = false;
                 // ImageIndex et Current Size
@@ -1013,6 +1086,7 @@ namespace CustomIconDashboarderPlugin
                     try
                     {
                         int iCustomIcon = m_PluginHost.Database.GetCustomIconIndex(pe.CustomIconUuid);
+                        if (iCustomIcon < 0) continue; // Repair declined or reference changed.
                         lvi.ImageIndex = (int)PwIcon.Count + iCustomIcon;
                         Image img = CompatibilityManager.GetOriginalImage(
                             m_PluginHost.Database.CustomIcons[iCustomIcon]);
@@ -1168,9 +1242,8 @@ namespace CustomIconDashboarderPlugin
 			if ((ich != null) && (ich.ChoosenIcon != null)) {
 				PwCustomIcon newIcon = UpdateEntryFromImage(
 					readEntry, ich.ChoosenIcon, m_PluginHost.Database);
-				if ((newIcon != null )) {
-                    UpdateEntryLviFromBestIconFinder(lvi);
-				}
+                if (newIcon == null || !IsCurrentDatabase()) return;
+                UpdateEntryLviFromBestIconFinder(lvi);
                 notifyModificationWhenCompletedLastThread = true;
             }
 			
@@ -1212,7 +1285,7 @@ namespace CustomIconDashboarderPlugin
                             (uint)pe.IconId,
                             pe.CustomIconUuid);
 
-                        if (ipf.ShowDialog() == DialogResult.OK)
+                        if (ipf.ShowDialog(this) == DialogResult.OK && IsCurrentDatabase())
                         { // New icon has been choosen
                             var selected = new List<PwEntry>();
                             foreach (ListViewItem row in m_lvAllEntries.CheckedItems) selected.Add((PwEntry)row.Tag);
@@ -1247,7 +1320,7 @@ namespace CustomIconDashboarderPlugin
 					OnPickCustomIconClickForEntries();
 					break;
 				default:
-					MessageBox.Show("Pbm");
+                    ShowDashboardMessage("Select an entry action first.", false);
 					Debug.Assert(false);
 					break;
 			}

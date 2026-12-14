@@ -229,7 +229,7 @@ namespace CustomIconDashboarderPlugin
             if (sorter != null && sorter.CurrentSortedColumn == e.ColumnIndex && sorter.CurrentSortOrder != SortOrder.None)
                 caption += sorter.CurrentSortOrder == SortOrder.Ascending ? " ↑" : " ↓";
             TextRenderer.DrawText(e.Graphics, caption, list.Font, text, foreground, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            using (var pen = new Pen(SystemInformation.HighContrast ? SystemColors.ControlText : SystemColors.GrayText))
+            using (var pen = new Pen(SystemInformation.HighContrast ? SystemColors.ControlText : Color.FromArgb(70, foreground)))
                 e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         }
 

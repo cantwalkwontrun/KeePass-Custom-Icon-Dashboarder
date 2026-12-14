@@ -99,7 +99,7 @@ namespace CustomIconDashboarderPlugin
 		
 		private void OnMenuFavicon(object sender, EventArgs e)
 		{
-			using (DashboarderForm cilf = new DashboarderForm(m_host)) cilf.ShowDialog();
+			using (DashboarderForm cilf = new DashboarderForm(m_host)) cilf.ShowDialog(m_host.MainWindow);
 		}
 	
 		

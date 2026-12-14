@@ -4,6 +4,14 @@ lang: en-GB
 
 # Three-party maintenance review
 
+## v1.5.0
+
+Registering a window without a close policy prevented KeePass from automatically locking while the dashboard or a repair prompt was open. Both windows now support KeePass lock requests. Closing the dashboard discards pending work. Repairs check each live entry and its missing icon again after confirmation, including when an earlier edit triggers a callback.
+
+Three reviewers examined privacy, lifecycle and theme compatibility across the maintenance forks. All 59 Dashboarder regression checks passed with the KeePass 2.62 assembly, including five new tests for closing, disposal and repair. These tests used synthetic entries and hidden windows. They do not establish how every Windows theme renders the live title bar.
+
+## Previous review
+
 The upstream baseline is `6bd1c2bd7d296a244b907364043719df8f24d08e` (v1.3.0). Three separate reviewers examined both this plugin and the companion HIBP maintenance fork: security/privacy, robustness/lifecycle, and usability/theme compatibility. The implementing developer then addressed their findings and ran the checks below. The reviewers performed source reviews; this is not independent certification or a comprehensive audit of KeePass, the theme or the bundled parser/decoder.
 
 ## Required fixes
